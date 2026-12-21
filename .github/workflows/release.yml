@@ -42,6 +42,10 @@ jobs:
           node-version-file: ./.node-version
           registry-url: "https://registry.npmjs.org"
 
+      - name: Install latest npm
+        if: steps.tag-check.outputs.exists == 'false'
+        run: npm install -g npm@latest
+
       - name: Install dependencies
         if: steps.tag-check.outputs.exists == 'false'
         run: npm ci
