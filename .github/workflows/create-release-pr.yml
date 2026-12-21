@@ -1,0 +1,69 @@
+name: Create Release PR
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version type"
+        required: true
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+jobs:
+  create-release-pr:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: ./.node-version
+
+      # No need to install dependencies - npm version works without them
+      - name: Version bump
+        id: version
+        run: |
+          npm version "$VERSION_TYPE" --no-git-tag-version
+          echo "version=$(jq -r '.version' package.json)" >> "$GITHUB_OUTPUT"
+        env:
+          VERSION_TYPE: ${{ github.event.inputs.version }}
+
+      - name: Get release notes
+        id: release-notes
+        run: |
+          DEFAULT_BRANCH=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.default_branch')
+          ARGS=(-f "tag_name=v$VERSION" -f "target_commitish=$DEFAULT_BRANCH")
+          if LAST_TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name' 2>/dev/null); then
+            ARGS+=(-f "previous_tag_name=$LAST_TAG")
+          fi
+          {
+            echo "RELEASE_NOTES<<EOF"
+            gh api --method POST "/repos/$GITHUB_REPOSITORY/releases/generate-notes" "${ARGS[@]}" --jq '.body'
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+
+      - name: Create Pull Request
+        uses: peter-evans/create-pull-request@v8.1.1
+        with:
+          branch: release/v${{ steps.version.outputs.version }}
+          delete-branch: true
+          title: "Release v${{ steps.version.outputs.version }}"
+          body: ${{ env.RELEASE_NOTES }}
+          commit-message: "chore: release v${{ steps.version.outputs.version }}"
+          labels: |
+            Type: Release
+          assignees: ${{ github.actor }}
+          draft: true
